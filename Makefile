@@ -5,7 +5,7 @@ MAIN        := fly_in.py
 MYPY_FLAGS  := --warn-return-any --warn-unused-ignores --ignore-missing-imports \
                --disallow-untyped-defs --check-untyped-defs
 
-.PHONY: all install run visual debug clean lint lint-strict test benchmark
+.PHONY: all install run debug clean lint lint-strict test benchmark
 
 all: run
 
@@ -14,9 +14,6 @@ install:
 
 run:
 	$(PYTHON) $(MAIN) $(MAP) $(ARGS)
-
-visual:
-	$(PYTHON) $(MAIN) $(MAP) --visual $(ARGS)
 
 debug:
 	$(PYTHON) -m pdb $(MAIN) $(MAP) $(ARGS)

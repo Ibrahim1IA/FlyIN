@@ -2,7 +2,7 @@
 
 Usage::
 
-    python3 fly_in.py <map_file> [--visual] [--no-color | --color]
+    python3 fly_in.py <map_file> [--no-color | --color]
                                  [--delay SECONDS] [--check]
 """
 
@@ -36,9 +36,6 @@ class FlyInApp:
             description="Route a fleet of drones from the start zone to "
                         "the end zone in as few turns as possible.")
         parser.add_argument("map_file", help="path of the map file")
-        parser.add_argument(
-            "-v", "--visual", action="store_true",
-            help="readable report: one block per turn, icons, summary")
         colors = parser.add_mutually_exclusive_group()
         colors.add_argument(
             "--color", dest="color", action="store_true", default=None,
@@ -51,8 +48,8 @@ class FlyInApp:
             help="pause between two turns (animation)")
         parser.add_argument(
             "--check", action="store_true",
-            help="re-validate the output with the rule checker and print "
-                 "a summary on stderr")
+            help="replay the moves with the independent rule checker and "
+                 "print a summary on stderr")
         return parser
 
     def run(self) -> int:
@@ -69,8 +66,8 @@ class FlyInApp:
             use_color = (sys.stdout.isatty() if args.color is None
                          else bool(args.color))
             TerminalRenderer(
-                simulation, use_color=use_color, visual=args.visual,
-                delay=args.delay, map_path=args.map_file).render()
+                simulation, use_color=use_color, delay=args.delay,
+                map_path=args.map_file).render()
             if args.check:
                 turns = SimulationValidator(map_data).validate(
                     simulation.output_lines())

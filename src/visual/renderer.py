@@ -1,13 +1,8 @@
 """Terminal rendering of a simulation.
 
-Two modes:
-
-* default: the mandatory output, one line per turn
-  (``D1-zone D2-zone ...``). When colors are enabled every token takes
-  the color of its zone;
-* visual (``--visual``): a readable report. Each turn is a block with
-  one line per moving drone (``🛸 D1 ➤ zone 🔲``), the zone name in its
-  map color and an icon for the zone type, followed by a final summary.
+The program has a single display: a readable report. Each turn is a block
+with one line per moving drone (``🛸 D1 ➤ zone 🔲``), the zone name in its
+map color and an icon for the zone type, followed by a final summary.
 """
 
 import sys
@@ -89,7 +84,6 @@ class TerminalRenderer:
         self,
         simulation: Simulation,
         use_color: bool,
-        visual: bool = False,
         delay: float = 0.0,
         map_path: str = "",
         stream: TextIO = sys.stdout,
@@ -99,7 +93,6 @@ class TerminalRenderer:
         Args:
             simulation: A simulation on which ``run`` was already called.
             use_color: Enable ANSI colors.
-            visual: Print the readable report instead of the raw lines.
             delay: Seconds to sleep between two turns (animation).
             map_path: Path of the map file, shown in the final report.
             stream: Output stream.
@@ -107,44 +100,22 @@ class TerminalRenderer:
         self.simulation: Simulation = simulation
         self.map_data: MapData = simulation.map_data
         self.painter: ColorPainter = ColorPainter(use_color)
-        self.visual: bool = visual
         self.delay: float = max(0.0, delay)
         self.map_path: str = map_path
         self.stream: TextIO = stream
 
     def render(self) -> None:
-        """Print the whole simulation."""
-        if self.visual:
-            self._print_title()
+        """Print the title, one block per turn, then the final report."""
+        self._print_title()
         for turn in range(1, self.simulation.total_turns + 1):
-            moves = self.simulation.turn_steps(turn)
-            if self.visual:
-                self._print_turn_block(turn, moves)
-            else:
-                self._write(self._raw_line(moves))
+            self._print_turn_block(turn, self.simulation.turn_steps(turn))
             if self.delay:
                 self.stream.flush()
                 time.sleep(self.delay)
-        if self.visual:
-            self._print_report()
+        self._print_report()
 
     # ------------------------------------------------------------------
-    # Default mode: mandatory format
-    # ------------------------------------------------------------------
-
-    def _raw_line(self, moves: list[tuple[Drone, Step]]) -> str:
-        """``D<id>-<zone>`` tokens of one turn, colored by zone."""
-        tokens: list[str] = []
-        for drone, step in moves:
-            color = self.map_data.zones[step.zone].color
-            token = self.painter.paint(f"{drone.label}-{step.label}", color)
-            if step.in_transit:
-                token = self.painter.style(token, DIM)
-            tokens.append(token)
-        return " ".join(tokens)
-
-    # ------------------------------------------------------------------
-    # Visual mode
+    # Display
     # ------------------------------------------------------------------
 
     def _print_title(self) -> None:

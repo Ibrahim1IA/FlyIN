@@ -27,8 +27,9 @@ The program:
    and the cause);
 2. plans every drone with a time-aware A* search over a reservation
    table, so that all capacity rules hold and no deadlock can occur;
-3. prints the simulation, one line per turn, in the mandatory format,
-   with colors in a terminal, or as a readable turn-by-turn report.
+3. prints the simulation as a readable turn-by-turn report: one block per
+   turn, one line per moving drone, colors and zone-type icons, then a
+   final summary.
 
 The whole project is object-oriented, type-annotated, and passes
 `flake8` and `mypy` (including `mypy --strict`). No graph library is used:
@@ -41,7 +42,6 @@ Requirements: Python 3.10 or later.
 ```bash
 make install                 # pip install -r requirements.txt (flake8, mypy, pytest)
 make run MAP=maps/hard/02_capacity_hell.txt
-make visual MAP=maps/medium/03_priority_puzzle.txt
 make run MAP=maps/easy/02_simple_fork.txt ARGS="--check"
 make debug MAP=maps/easy/01_linear_path.txt   # run under pdb
 make lint                    # flake8 + mypy with the mandatory flags
@@ -54,17 +54,16 @@ make clean                   # remove caches
 Direct usage:
 
 ```text
-python3 fly_in.py <map_file> [--visual] [--color | --no-color]
+python3 fly_in.py <map_file> [--color | --no-color]
                              [--delay SECONDS] [--check]
 ```
 
 | Option        | Effect                                                              |
 |---------------|---------------------------------------------------------------------|
-| `--visual`    | readable report: one block per turn, zone icons, final summary      |
 | `--color`     | force ANSI colors (default: only when the output is a terminal)     |
 | `--no-color`  | plain text only                                                     |
 | `--delay S`   | pause `S` seconds between turns (animation)                         |
-| `--check`     | replay the output with the independent rule checker (on stderr)     |
+| `--check`     | replay the moves with the independent rule checker (on stderr)      |
 
 The exit status is `0` on success and `1` on any error (invalid map,
 unreachable end zone, ...). Errors are printed on stderr as
@@ -90,23 +89,61 @@ connection: path_a-goal
 connection: path_b-goal
 ```
 
-Output (4 turns, the optimum):
+Output of `make run MAP=maps/easy/02_simple_fork.txt` (4 turns, the
+optimum):
 
 ```text
-D1-junction D2-junction
-D1-path_a D2-path_b D3-junction D4-junction
-D1-goal D2-goal D3-path_a D4-path_b
-D3-goal D4-goal
+══════════════════════════════════════
+       FLY-IN DRONE SIMULATION
+══════════════════════════════════════
+
+Turn 1
+🛸 D1 ➤ junction 🔲
+🛸 D2 ➤ junction 🔲
+
+Turn 2
+🛸 D1 ➤ path_a 🔲
+🛸 D2 ➤ path_b 🔲
+🛸 D3 ➤ junction 🔲
+🛸 D4 ➤ junction 🔲
+
+Turn 3
+🛸 D1 ➤ goal 🏁
+🛸 D2 ➤ goal 🏁
+🛸 D3 ➤ path_a 🔲
+🛸 D4 ➤ path_b 🔲
+
+Turn 4
+🛸 D3 ➤ goal 🏁
+🛸 D4 ➤ goal 🏁
+
+═════════════════════════════════════════
+ 📌 FLY-IN DRONE SIMULATION REPORT 📌
+
+ Level: easy
+ The path: 02_simple_fork
+ Optimum: 4 turns
+ Max turns allowed to hit the target: 5 ✅
+
+ There were a total of 4 drones
+ The simulation did a total of 4 turns
+═════════════════════════════════════════
 ```
 
-A move toward a restricted zone is printed in two steps: first the
-connection (`D<id>-<from>-<to>`), then the zone on the next turn. With a
-restricted end zone and two drones on a capacity-1 connection:
+Drones that do not move in a turn are omitted. A move toward a restricted
+zone takes two turns: first the drone is on the connection, then it lands.
+With a restricted end zone and two drones on a capacity-1 connection:
 
 ```text
-D1-start-restrictedZone
-D1-restrictedZone D2-start-restrictedZone
-D2-restrictedZone
+Turn 1
+🛸 D1 ➤ start-restrictedZone ✈️  (in flight to restrictedZone)
+
+Turn 2
+🛸 D1 ➤ restrictedZone 🏁
+🛸 D2 ➤ start-restrictedZone ✈️  (in flight to restrictedZone)
+
+Turn 3
+🛸 D2 ➤ restrictedZone 🏁
 ```
 
 Error example:
@@ -201,8 +238,10 @@ are planned in about 3 seconds.
 | hard/02_capacity_hell          | 12     | 16      | 16     |
 | hard/03_ultimate_challenge     | 15     | 26      | 26     |
 
-Every output is re-checked by `SimulationValidator`, an independent
-replay of the rules (adjacency, blocked zones, restricted transit, zone and
+Internally each turn is also kept as a compact move list
+(`D1-junction D2-junction`, `D1-start-restrictedZone` while in flight).
+`SimulationValidator` replays that list independently of the path finder
+(`--check`, `make benchmark`, the tests) and checks every rule (adjacency, blocked zones, restricted transit, zone and
 link capacities, delivery of every drone).
 
 ### Code layout
@@ -216,56 +255,30 @@ src/core/pathfinder.py     ReservationTable and PathFinder (time-aware A*)
 src/core/simulation.py     Simulation: plans the fleet, builds the turns
 src/core/validator.py      SimulationValidator: independent rule checker
 src/core/errors.py         FlyInError, ParserError, NoPathError, ValidationError
-src/visual/renderer.py     TerminalRenderer (raw / visual report) and ColorPainter
+src/visual/renderer.py     TerminalRenderer (turn blocks, report) and ColorPainter
 maps/                      subject maps, custom map, invalid maps
-tests/                     pytest suite (parser, planner, validator)
+tests/                     pytest suite (parser, planner, validator, display)
 ```
 
 ## Visual representation
 
-* **Colored output (default mode).** In a terminal, every `D<id>-<zone>`
-  token takes the `color=` of its destination zone, so you can see at a
-  glance which part of the network each drone is entering. Tokens for
-  drones in transit toward a restricted zone are dimmed. Color names are
-  free single words: the usual ones (red, blue, gold, crimson, ...) are
-  mapped to ANSI 256-color codes, `rainbow` is drawn as a rainbow, and
-  unknown names are printed without color. Colors are disabled
-  automatically when the output is redirected, which keeps the mandatory
-  format clean.
-* **Readable report (`--visual`, `make visual`).** Each turn becomes a
-  block with one line per moving drone, the zone name in its map color
-  and an icon for the zone type, then a final report:
+`make run` prints a single display, designed to be read turn by turn (see
+the example above):
 
-  ```text
-  ══════════════════════════════════════
-         FLY-IN DRONE SIMULATION
-  ══════════════════════════════════════
-
-  Turn 1
-  🛸 D1 ➤ fast_junction ⭐
-  🛸 D3 ➤ start-slow_path1 ✈️  (in flight to slow_path1)
-
-  Turn 2
-  🛸 D1 ➤ fast_path ⭐
-  🛸 D2 ➤ fast_junction ⭐
-  🛸 D3 ➤ slow_path1 ⚠️
-  ...
-  ═════════════════════════════════════════
-   📌 FLY-IN DRONE SIMULATION REPORT 📌
-
-   Level: medium
-   The path: 03_priority_puzzle
-   Optimum: 6 turns
-   Max turns allowed to hit the target: 7 ✅
-
-   There were a total of 5 drones
-   The simulation did a total of 6 turns
-  ═════════════════════════════════════════
-  ```
-
-  Icons: 🔲 normal zone, ⭐ priority, ⚠️ restricted (2 turns), ✈️ drone
-  still on the connection toward a restricted zone, 🏁 delivered in the
-  end zone. The turn budget is `1.25 x optimum` for the subject maps.
+* **Title banner**, then **one block per turn** (`Turn N`) with one line
+  per moving drone: `🛸 D<id> ➤ <zone> <icon>`.
+* **Zone-type icons** show at a glance what each move costs: 🔲 normal,
+  ⭐ priority, ⚠️ restricted (2 turns), ✈️ drone still on the connection
+  toward a restricted zone, 🏁 delivered in the end zone.
+* **Colors.** In a terminal, each zone name takes the `color=` of the map.
+  Color names are free single words: the usual ones (red, blue, gold,
+  crimson, ...) are mapped to ANSI 256-color codes, `rainbow` is drawn as
+  a rainbow and unknown names are printed without color. Colors are turned
+  off automatically when the output is redirected to a file or a pipe
+  (`--color` / `--no-color` force the choice).
+* **Final report**: level and map name, optimum and turn budget
+  (`1.25 x optimum`, with ✅ or ❌) for the subject maps, number of drones
+  and number of turns.
 * **Animation.** `--delay 0.5` replays the turns at a readable pace.
 
 ## Resources
