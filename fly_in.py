@@ -38,7 +38,7 @@ class FlyInApp:
         parser.add_argument("map_file", help="path of the map file")
         parser.add_argument(
             "-v", "--visual", action="store_true",
-            help="show a colored dashboard of the zones after each turn")
+            help="readable report: one block per turn, icons, summary")
         colors = parser.add_mutually_exclusive_group()
         colors.add_argument(
             "--color", dest="color", action="store_true", default=None,
@@ -70,7 +70,7 @@ class FlyInApp:
                          else bool(args.color))
             TerminalRenderer(
                 simulation, use_color=use_color, visual=args.visual,
-                delay=args.delay).render()
+                delay=args.delay, map_path=args.map_file).render()
             if args.check:
                 turns = SimulationValidator(map_data).validate(
                     simulation.output_lines())

@@ -1,20 +1,23 @@
-"""Colored terminal rendering of a simulation.
+"""Terminal rendering of a simulation.
 
 Two modes:
 
-* default: the mandatory output, one line per turn. When colors are
-  enabled every ``D<id>-<zone>`` token takes the color of its zone;
-* visual (``--visual``): each turn line is followed by a dashboard of the
-  zones (type, occupancy bar, drones inside), the drones in flight on a
-  connection and the delivery progress.
+* default: the mandatory output, one line per turn
+  (``D1-zone D2-zone ...``). When colors are enabled every token takes
+  the color of its zone;
+* visual (``--visual``): a readable report. Each turn is a block with
+  one line per moving drone (``🛸 D1 ➤ zone 🔲``), the zone name in its
+  map color and an icon for the zone type, followed by a final summary.
 """
 
 import sys
 import time
+from pathlib import Path
 from typing import TextIO
 
-from src.core.models import MapData, Zone, ZoneType
-from src.core.simulation import DronePosition, Simulation
+from src.core.constants import SUBJECT_OPTIMUMS
+from src.core.models import Drone, MapData, Step, Zone, ZoneType
+from src.core.simulation import Simulation
 
 RESET: str = "\033[0m"
 BOLD: str = "\033[1m"
@@ -31,12 +34,21 @@ COLOR_CODES: dict[str, int] = {
 }
 RAINBOW: tuple[int, ...] = (196, 208, 226, 40, 33, 129)
 
-TYPE_BADGES: dict[ZoneType, str] = {
-    ZoneType.NORMAL: "   ",
-    ZoneType.PRIORITY: "[P]",
-    ZoneType.RESTRICTED: "[R]",
-    ZoneType.BLOCKED: "[X]",
+DRONE_ICON: str = "🛸"
+ARROW: str = "➤"
+END_ICON: str = "🏁"
+START_ICON: str = "🏠"
+TRANSIT_ICON: str = "✈️"
+TYPE_ICONS: dict[ZoneType, str] = {
+    ZoneType.NORMAL: "🔲",
+    ZoneType.PRIORITY: "⭐",
+    ZoneType.RESTRICTED: "⚠️",
+    ZoneType.BLOCKED: "⛔",
 }
+
+TITLE_RULE: str = "═" * 38
+REPORT_RULE: str = "═" * 41
+MAX_RATIO: float = 1.25
 
 
 class ColorPainter:
@@ -79,6 +91,7 @@ class TerminalRenderer:
         use_color: bool,
         visual: bool = False,
         delay: float = 0.0,
+        map_path: str = "",
         stream: TextIO = sys.stdout,
     ) -> None:
         """Configure the renderer.
@@ -86,8 +99,9 @@ class TerminalRenderer:
         Args:
             simulation: A simulation on which ``run`` was already called.
             use_color: Enable ANSI colors.
-            visual: Print the per-turn dashboard.
+            visual: Print the readable report instead of the raw lines.
             delay: Seconds to sleep between two turns (animation).
+            map_path: Path of the map file, shown in the final report.
             stream: Output stream.
         """
         self.simulation: Simulation = simulation
@@ -95,125 +109,113 @@ class TerminalRenderer:
         self.painter: ColorPainter = ColorPainter(use_color)
         self.visual: bool = visual
         self.delay: float = max(0.0, delay)
+        self.map_path: str = map_path
         self.stream: TextIO = stream
-        self._name_width: int = max(
-            (len(name) for name in self.map_data.zones), default=0)
 
     def render(self) -> None:
         """Print the whole simulation."""
         if self.visual:
-            self._print_header()
+            self._print_title()
         for turn in range(1, self.simulation.total_turns + 1):
-            line = self._colored_line(turn)
+            moves = self.simulation.turn_steps(turn)
             if self.visual:
-                title = self.painter.style(f"Turn {turn:>3} |", BOLD)
-                self._write(f"\n{title} {line}")
-                self._print_dashboard(turn)
+                self._print_turn_block(turn, moves)
             else:
-                self._write(line)
+                self._write(self._raw_line(moves))
             if self.delay:
                 self.stream.flush()
                 time.sleep(self.delay)
         if self.visual:
-            self._print_footer()
+            self._print_report()
 
     # ------------------------------------------------------------------
-    # Turn line
+    # Default mode: mandatory format
     # ------------------------------------------------------------------
 
-    def _colored_line(self, turn: int) -> str:
-        """The mandatory output line of ``turn``, colored by zone."""
+    def _raw_line(self, moves: list[tuple[Drone, Step]]) -> str:
+        """``D<id>-<zone>`` tokens of one turn, colored by zone."""
         tokens: list[str] = []
-        for drone, step in self.simulation.turn_steps(turn):
+        for drone, step in moves:
             color = self.map_data.zones[step.zone].color
-            token = f"{drone.label}-{step.label}"
+            token = self.painter.paint(f"{drone.label}-{step.label}", color)
             if step.in_transit:
-                tokens.append(self.painter.style(
-                    self.painter.paint(token, color), DIM))
-            else:
-                tokens.append(self.painter.paint(token, color))
+                token = self.painter.style(token, DIM)
+            tokens.append(token)
         return " ".join(tokens)
 
     # ------------------------------------------------------------------
     # Visual mode
     # ------------------------------------------------------------------
 
-    def _print_header(self) -> None:
-        """Summary of the map before the first turn."""
-        data = self.map_data
-        self._write(self.painter.style("=== Fly-in simulation ===", BOLD))
-        self._write(
-            f"{data.nb_drones} drones | {len(data.zones)} zones | "
-            f"{len(data.connections)} connections | "
-            f"start: {self._zone_name(data.start)} | "
-            f"end: {self._zone_name(data.end)}")
-        self._write("Legend: [P] priority  [R] restricted (2 turns)  "
-                    "[X] blocked  [oo.] occupancy (yellow = full)  "
-                    "* start/end (no capacity limit)")
-
-    def _print_dashboard(self, turn: int) -> None:
-        """Occupancy of every zone at the end of ``turn``."""
-        positions = self.simulation.positions(turn)
-        by_zone: dict[str, list[int]] = {}
-        flying: list[tuple[int, DronePosition]] = []
-        for drone_id, position in positions.items():
-            if position.in_transit:
-                flying.append((drone_id, position))
-            else:
-                by_zone.setdefault(position.zone, []).append(drone_id)
-
-        for zone in self.map_data.zones.values():
-            drones = by_zone.get(zone.name, [])
-            if zone.is_end:
-                continue
-            if not drones and zone.zone_type is ZoneType.BLOCKED:
-                continue
-            self._write("  " + self._zone_row(zone, drones))
-
-        for drone_id, position in flying:
-            self._write(
-                f"  {self.painter.style('in flight', DIM)}: D{drone_id} on "
-                f"{position.connection} -> lands in "
-                f"{self._zone_name(self.map_data.zones[position.zone])}")
-
-        delivered = len(by_zone.get(self.map_data.end_name, []))
-        total = self.map_data.nb_drones
-        width = 20
-        filled = width * delivered // total if total else width
-        bar = "#" * filled
-        if filled:
-            bar = self.painter.paint(bar, "green")
-        bar += "." * (width - filled)
-        self._write(f"  delivered [{bar}] {delivered}/{total}")
-
-    def _zone_row(self, zone: Zone, drones: list[int]) -> str:
-        """One dashboard row: badge, name, occupancy bar and drones."""
-        badge = TYPE_BADGES[zone.zone_type]
-        name = self._zone_name(zone, pad=True)
-        if zone.has_capacity_limit:
-            used = len(drones)
-            bar = "[" + "o" * used + "." * max(0, zone.max_drones - used) + "]"
-            if used >= zone.max_drones:
-                bar = self.painter.paint(bar, "yellow")  # zone is full
-        else:
-            bar = f"* {len(drones)}"
-        content = " ".join(f"D{drone_id}" for drone_id in drones)
-        return f"{badge} {name} {bar} {content}".rstrip()
-
-    def _print_footer(self) -> None:
-        """Final statistics."""
+    def _print_title(self) -> None:
+        """Banner printed before the first turn."""
+        self._write(TITLE_RULE)
         self._write(self.painter.style(
-            f"\nAll {self.map_data.nb_drones} drones delivered in "
-            f"{self.simulation.total_turns} turns.", BOLD))
+            "FLY-IN DRONE SIMULATION".center(len(TITLE_RULE)).rstrip(), BOLD))
+        self._write(TITLE_RULE)
+
+    def _print_turn_block(
+        self, turn: int, moves: list[tuple[Drone, Step]]
+    ) -> None:
+        """One block per turn: a title then one line per moving drone."""
+        self._write("")
+        self._write(self.painter.style(f"Turn {turn}", BOLD))
+        for drone, step in moves:
+            self._write(self._move_line(drone, step))
+
+    def _move_line(self, drone: Drone, step: Step) -> str:
+        """``🛸 D1 ➤ zone 🔲`` (or the connection while in flight)."""
+        zone = self.map_data.zones[step.zone]
+        if step.in_transit:
+            target = self.painter.style(step.label, DIM)
+            landing = self.painter.paint(zone.name, zone.color)
+            return (f"{DRONE_ICON} {drone.label} {ARROW} {target} "
+                    f"{TRANSIT_ICON}  (in flight to {landing})")
+        name = self.painter.paint(zone.name, zone.color)
+        return f"{DRONE_ICON} {drone.label} {ARROW} {name} {self._icon(zone)}"
+
+    @staticmethod
+    def _icon(zone: Zone) -> str:
+        """Icon of a zone: end, start, or its type."""
+        if zone.is_end:
+            return END_ICON
+        if zone.is_start:
+            return START_ICON
+        return TYPE_ICONS[zone.zone_type]
+
+    def _print_report(self) -> None:
+        """Final summary: map, turn budget, drones and turns."""
+        path = Path(self.map_path)
+        level = path.parent.name or "-"
+        name = path.stem or "-"
+        turns = self.simulation.total_turns
+        optimum = SUBJECT_OPTIMUMS.get(f"{level}/{name}")
+
+        self._write("")
+        self._write(REPORT_RULE)
+        self._write(self.painter.style(
+            " 📌 FLY-IN DRONE SIMULATION REPORT 📌", BOLD))
+        self._write("")
+        self._write(f" Level: {level}")
+        self._write(f" The path: {name}")
+        if optimum is not None:
+            limit = int(optimum * MAX_RATIO)
+            verdict = "✅" if turns <= limit else "❌"
+            self._write(f" Optimum: {optimum} turns")
+            self._write(
+                f" Max turns allowed to hit the target: {limit} {verdict}")
+        else:
+            self._write(" Max turns allowed to hit the target: "
+                        "unknown (not a subject map)")
+        self._write("")
+        self._write(
+            f" There were a total of {self.map_data.nb_drones} drones")
+        self._write(f" The simulation did a total of {turns} turns")
+        self._write(REPORT_RULE)
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
-
-    def _zone_name(self, zone: Zone, pad: bool = False) -> str:
-        """Zone name in its own color, optionally padded for alignment."""
-        text = zone.name.ljust(self._name_width) if pad else zone.name
-        return self.painter.paint(text, zone.color)
 
     def _write(self, text: str) -> None:
         """Write one line on the output stream."""

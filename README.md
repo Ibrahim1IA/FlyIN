@@ -28,7 +28,7 @@ The program:
 2. plans every drone with a time-aware A* search over a reservation
    table, so that all capacity rules hold and no deadlock can occur;
 3. prints the simulation, one line per turn, in the mandatory format,
-   with colors in a terminal and an optional visual dashboard.
+   with colors in a terminal, or as a readable turn-by-turn report.
 
 The whole project is object-oriented, type-annotated, and passes
 `flake8` and `mypy` (including `mypy --strict`). No graph library is used:
@@ -60,7 +60,7 @@ python3 fly_in.py <map_file> [--visual] [--color | --no-color]
 
 | Option        | Effect                                                              |
 |---------------|---------------------------------------------------------------------|
-| `--visual`    | dashboard of every zone after each turn                             |
+| `--visual`    | readable report: one block per turn, zone icons, final summary      |
 | `--color`     | force ANSI colors (default: only when the output is a terminal)     |
 | `--no-color`  | plain text only                                                     |
 | `--delay S`   | pause `S` seconds between turns (animation)                         |
@@ -216,27 +216,56 @@ src/core/pathfinder.py     ReservationTable and PathFinder (time-aware A*)
 src/core/simulation.py     Simulation: plans the fleet, builds the turns
 src/core/validator.py      SimulationValidator: independent rule checker
 src/core/errors.py         FlyInError, ParserError, NoPathError, ValidationError
-src/visual/renderer.py     TerminalRenderer and ColorPainter
+src/visual/renderer.py     TerminalRenderer (raw / visual report) and ColorPainter
 maps/                      subject maps, custom map, invalid maps
 tests/                     pytest suite (parser, planner, validator)
 ```
 
 ## Visual representation
 
-* **Colored output.** In a terminal, every `D<id>-<zone>` token takes the
-  `color=` of its destination zone, so you can see at a glance which part
-  of the network each drone is entering. Tokens for drones in transit
-  toward a restricted zone are dimmed. Color names are free single words:
-  the usual ones (red, blue, gold, crimson, ...) are mapped to ANSI
-  256-color codes, `rainbow` is drawn as a rainbow, and unknown names are
-  printed without color. Colors are disabled automatically when the
-  output is redirected, which keeps the mandatory format clean.
-* **Dashboard (`--visual`).** After each turn line, every zone is listed
-  with its type badge (`[P]`, `[R]`, `[X]`), an occupancy bar (`[o.]`,
-  yellow when full) and the drones inside it. Drones flying on a
-  connection are listed with the zone they will land in, and a progress
-  bar counts the delivered drones. This makes capacity bottlenecks,
-  queues and the use of alternative paths visible turn by turn.
+* **Colored output (default mode).** In a terminal, every `D<id>-<zone>`
+  token takes the `color=` of its destination zone, so you can see at a
+  glance which part of the network each drone is entering. Tokens for
+  drones in transit toward a restricted zone are dimmed. Color names are
+  free single words: the usual ones (red, blue, gold, crimson, ...) are
+  mapped to ANSI 256-color codes, `rainbow` is drawn as a rainbow, and
+  unknown names are printed without color. Colors are disabled
+  automatically when the output is redirected, which keeps the mandatory
+  format clean.
+* **Readable report (`--visual`, `make visual`).** Each turn becomes a
+  block with one line per moving drone, the zone name in its map color
+  and an icon for the zone type, then a final report:
+
+  ```text
+  ══════════════════════════════════════
+         FLY-IN DRONE SIMULATION
+  ══════════════════════════════════════
+
+  Turn 1
+  🛸 D1 ➤ fast_junction ⭐
+  🛸 D3 ➤ start-slow_path1 ✈️  (in flight to slow_path1)
+
+  Turn 2
+  🛸 D1 ➤ fast_path ⭐
+  🛸 D2 ➤ fast_junction ⭐
+  🛸 D3 ➤ slow_path1 ⚠️
+  ...
+  ═════════════════════════════════════════
+   📌 FLY-IN DRONE SIMULATION REPORT 📌
+
+   Level: medium
+   The path: 03_priority_puzzle
+   Optimum: 6 turns
+   Max turns allowed to hit the target: 7 ✅
+
+   There were a total of 5 drones
+   The simulation did a total of 6 turns
+  ═════════════════════════════════════════
+  ```
+
+  Icons: 🔲 normal zone, ⭐ priority, ⚠️ restricted (2 turns), ✈️ drone
+  still on the connection toward a restricted zone, 🏁 delivered in the
+  end zone. The turn budget is `1.25 x optimum` for the subject maps.
 * **Animation.** `--delay 0.5` replays the turns at a readable pace.
 
 ## Resources

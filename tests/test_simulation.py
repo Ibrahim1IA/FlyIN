@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from src.core.constants import SUBJECT_OPTIMUMS
 from src.core.errors import NoPathError, ValidationError
 from src.core.models import MapData
 from src.core.simulation import Simulation
@@ -14,15 +15,7 @@ MAPS = Path(__file__).resolve().parent.parent / "maps"
 
 # Reference optimum of every map shipped with the subject (VII.6).
 OPTIMUMS: dict[str, int] = {
-    "easy/01_linear_path.txt": 4,
-    "easy/02_simple_fork.txt": 4,
-    "easy/03_basic_capacity.txt": 4,
-    "medium/01_dead_end_trap.txt": 8,
-    "medium/02_circular_loop.txt": 10,
-    "medium/03_priority_puzzle.txt": 6,
-    "hard/01_maze_nightmare.txt": 13,
-    "hard/02_capacity_hell.txt": 16,
-    "hard/03_ultimate_challenge.txt": 26,
+    f"{name}.txt": turns for name, turns in SUBJECT_OPTIMUMS.items()
 }
 
 
